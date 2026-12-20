@@ -207,7 +207,18 @@ async def test_periodic_interval_job_records_run(tmp_path: Path) -> None:
             while asyncio.get_running_loop().time() < deadline:
                 runs = await local_client.get("/periodic/fast_periodic/runs")
                 completed = [run for run in runs.json() if run["status"] == "completed"]
-                if completed:
+                if len(completed) >= 2:
+                    bounded = await local_client.get("/periodic/fast_periodic/runs", params={"limit": 1})
+                    assert bounded.status_code == 200
+                    assert len(bounded.json()) == 1
+                    filtered = await local_client.get(
+                        "/periodic/fast_periodic/runs", params={"status": "completed", "limit": 2}
+                    )
+                    assert [run["status"] for run in filtered.json()] == ["completed", "completed"]
+                    invalid = await local_client.get("/periodic/fast_periodic/runs", params={"status": "bogus"})
+                    assert invalid.status_code == 422
+                    state = await local_client.get("/periodic/fast_periodic")
+                    assert state.json()["runtime"]["last_run_status"] is not None
                     detail = await local_client.get(f"/periodic/fast_periodic/runs/{completed[0]['id']}")
                     assert detail.status_code == 200
                     assert detail.json()["output_file"]

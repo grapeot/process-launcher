@@ -9,7 +9,7 @@ from typing import Any
 from .models import MisfirePolicy, PeriodicRun, PeriodicRunStatus, ScheduledJob, ScheduledStatus
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class SQLiteStore:
@@ -112,6 +112,19 @@ class SQLiteStore:
                         (3, "add_diagnosis_policy", _serialize_datetime(datetime.now())),
                     )
 
+        if 4 not in applied:
+            # Lets status-filtered history reads (e.g. "recent failures") use an index
+            # instead of scanning every run for the label.
+            with self._conn:
+                self._conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_periodic_runs_label_status_scheduled_for "
+                    "ON periodic_runs(label, status, scheduled_for)"
+                )
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
+                    (4, "index_periodic_runs_label_status", _serialize_datetime(datetime.now())),
+                )
+
     def upsert_scheduled_job(self, job: ScheduledJob) -> None:
         now = _serialize_datetime(datetime.now())
         self._conn.execute(
@@ -205,15 +218,44 @@ class SQLiteStore:
         )
         self._conn.commit()
 
-    def list_periodic_runs(self, label: str | None = None) -> list[PeriodicRun]:
-        if label is None:
-            rows = self._conn.execute("SELECT * FROM periodic_runs ORDER BY scheduled_for").fetchall()
+    def list_periodic_runs(
+        self,
+        label: str | None = None,
+        *,
+        status: PeriodicRunStatus | None = None,
+        limit: int | None = None,
+    ) -> list[PeriodicRun]:
+        """Return runs in ascending ``scheduled_for`` order.
+
+        With ``limit``, only the most recent ``limit`` matching runs are returned
+        (still in ascending order), so callers can read a bounded tail of the
+        history through the ``(label, ...)`` indexes instead of the whole table.
+        """
+        clauses: list[str] = []
+        params: list[Any] = []
+        if label is not None:
+            clauses.append("label = ?")
+            params.append(label)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status.value)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        if limit is None:
+            rows = self._conn.execute(
+                f"SELECT * FROM periodic_runs{where} ORDER BY scheduled_for, rowid", params
+            ).fetchall()
         else:
             rows = self._conn.execute(
-                "SELECT * FROM periodic_runs WHERE label = ? ORDER BY scheduled_for",
-                (label,),
+                f"SELECT * FROM periodic_runs{where} ORDER BY scheduled_for DESC, rowid DESC LIMIT ?",
+                [*params, limit],
             ).fetchall()
+            rows.reverse()
         return [_row_to_periodic_run(row) for row in rows]
+
+    def get_latest_periodic_run(self, label: str) -> PeriodicRun | None:
+        """Return the last run of ``label`` in ``scheduled_for`` order, via the index."""
+        runs = self.list_periodic_runs(label, limit=1)
+        return runs[0] if runs else None
 
     def get_periodic_run(self, run_id: str) -> PeriodicRun | None:
         row = self._conn.execute("SELECT * FROM periodic_runs WHERE id = ?", (run_id,)).fetchone()

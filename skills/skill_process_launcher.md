@@ -112,7 +112,8 @@ Inspect YAML-declared periodic jobs and run history:
 ```bash
 curl -sf http://127.0.0.1:7997/periodic
 curl -sf http://127.0.0.1:7997/periodic/{label}
-curl -sf http://127.0.0.1:7997/periodic/{label}/runs
+curl -sf 'http://127.0.0.1:7997/periodic/{label}/runs?limit=50'
+curl -sf 'http://127.0.0.1:7997/periodic/{label}/runs?status=failed&limit=20'
 curl -sf http://127.0.0.1:7997/periodic/{label}/runs/{run_id}
 ```
 
@@ -200,7 +201,7 @@ Verification has two layers:
 1. Process Launcher layer: `/scheduled/{job}` or `/scheduled` shows whether the delayed child process started and whether it exited with code `0`. After start, `/processes/{pid}` gives the output file, and `/processes/{pid}/output` is the best way to read failures.
 2. OpenCode layer: the target session timeline is the source of truth for whether the reminder prompt was appended and answered. Do not infer model success from Launcher status alone.
 
-Do not rely on `/logs/output?label=...` for targeted debugging unless the server version is known to support that filter. The reliable path is `/processes/{pid}` followed by `/processes/{pid}/output`.
+`/logs/output?label=...` lists only that label's output files. For one process, `/processes/{pid}` followed by `/processes/{pid}/output` is still the most direct path.
 
 ### Agentic Patrol via Delayed Scheduling
 
@@ -229,7 +230,7 @@ Inspect logs. The bare `/logs` path is **not** a valid endpoint and returns 404;
 curl -sf http://127.0.0.1:7997/logs/heartbeat
 curl -sf 'http://127.0.0.1:7997/logs/heartbeat?event=PROCESS_EXITED'
 curl -sf 'http://127.0.0.1:7997/logs/heartbeat?label=newsletter&limit=10'
-curl -sf http://127.0.0.1:7997/logs/output
+curl -sf 'http://127.0.0.1:7997/logs/output?label=newsletter'
 curl -sf http://127.0.0.1:7997/logs/output/{filename}
 curl -sf 'http://127.0.0.1:7997/logs/output/{filename}?tail=50'
 ```

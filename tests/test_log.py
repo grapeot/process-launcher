@@ -5,6 +5,7 @@ import asyncio
 import os
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from typing import cast
@@ -236,3 +237,45 @@ def test_retention_retries_after_failure(tmp_path: Path, monkeypatch, caplog) ->
     finally:
         allow_retry.set()
         retention.stop()
+
+
+def test_read_events_newest_files_first_respects_limit_and_since(tmp_path: Path) -> None:
+    heartbeat = HeartbeatLogger(tmp_path / "logs")
+    log_dir = tmp_path / "logs"
+    days = {
+        "2026-01-01": ["2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z"],
+        "2026-01-02": ["2026-01-02T10:00:00Z"],
+        "2026-01-03": ["2026-01-03T09:00:00Z", "2026-01-03T10:00:00Z"],
+    }
+    for day, stamps in days.items():
+        lines = [f'{{"ts": "{ts}", "event": "PROCESS_EXITED", "label": "job"}}' for ts in stamps]
+        (log_dir / f"heartbeat_{day}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    assert [e["ts"] for e in heartbeat.read_events(limit=3)] == [
+        "2026-01-02T10:00:00Z", "2026-01-03T09:00:00Z", "2026-01-03T10:00:00Z",
+    ]
+    assert len(heartbeat.read_events(limit=100)) == 5
+    since = datetime(2026, 1, 1, 10, 30, tzinfo=UTC)
+    assert [e["ts"] for e in heartbeat.read_events(limit=100, since=since)] == [
+        "2026-01-01T11:00:00Z", "2026-01-02T10:00:00Z", "2026-01-03T09:00:00Z", "2026-01-03T10:00:00Z",
+    ]
+    since_later = datetime(2026, 1, 2, 0, 0, tzinfo=UTC)
+    assert len(heartbeat.read_events(limit=100, since=since_later)) == 3
+
+
+def test_read_events_skips_partial_trailing_line(tmp_path: Path) -> None:
+    heartbeat = HeartbeatLogger(tmp_path / "logs")
+    (tmp_path / "logs" / "heartbeat_2026-01-01.jsonl").write_text(
+        '{"ts": "2026-01-01T10:00:00Z", "event": "PROCESS_STARTED"}\n{"ts": "2026-01-01T1', encoding="utf-8"
+    )
+    assert [e["event"] for e in heartbeat.read_events(limit=10)] == ["PROCESS_STARTED"]
+
+
+def test_list_output_logs_label_filter_is_exact(tmp_path: Path) -> None:
+    output = OutputLogger(tmp_path / "logs")
+    started = utc_now()
+    output.create_output_file("job", started)
+    output.create_output_file("job_extra", started)
+    output.create_output_file("other", started)
+    assert [item["label"] for item in output.list_output_logs(label="job")] == ["job"]
+    assert len(output.list_output_logs()) == 3

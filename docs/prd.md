@@ -115,7 +115,7 @@ Private paths, real service names, secrets, and local job recipes belong in the 
 - `POST /scheduled/{job_id}/cancel` cancels a pending delayed job.
 - `GET /periodic` lists YAML-declared periodic jobs with runtime state.
 - `GET /periodic/{label}` returns one periodic job.
-- `GET /periodic/{label}/runs` lists run records for one periodic job.
+- `GET /periodic/{label}/runs` lists run records for one periodic job in schedule order. Optional `status` filters by run status and `limit` returns only the most recent N runs; without them the full history is returned. Minute-level jobs accumulate large histories, so pollers should pass `limit`.
 - `GET /periodic/{label}/runs/{run_id}` returns one periodic run record.
 - `GET /processes` lists tracked processes.
 - `GET /processes/{pid}` returns one tracked process.
@@ -123,7 +123,7 @@ Private paths, real service names, secrets, and local job recipes belong in the 
 - `GET /processes/{pid}/output` reads captured output.
 - `POST /declared-services/{label}/restart` restarts one YAML-declared always-on service.
 - `GET /logs/heartbeat` reads heartbeat events.
-- `GET /logs/output` lists output log files.
+- `GET /logs/output` lists output log files; optional `label` restricts the listing to one label.
 - `GET /logs/output/{filename}` reads one output log file.
 - `GET /openapi.json` exposes the generated OpenAPI schema.
 

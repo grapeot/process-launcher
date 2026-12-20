@@ -17,6 +17,7 @@ from .models import (
     PeriodicJobState,
     PeriodicReloadResult,
     PeriodicRun,
+    PeriodicRunStatus,
     ProcessInfo,
     RunRequest,
     RunResponse,
@@ -123,10 +124,14 @@ def create_app(config_path: str | Path | None = None, config: LauncherConfig | N
             raise HTTPException(status_code=404, detail="periodic job not found") from exc
 
     @app.get("/periodic/{label}/runs", response_model=list[PeriodicRun])
-    async def list_periodic_runs(label: str) -> list[PeriodicRun]:
+    async def list_periodic_runs(
+        label: str,
+        status: PeriodicRunStatus | None = Query(default=None),
+        limit: int | None = Query(default=None, ge=1),
+    ) -> list[PeriodicRun]:
         periodic_manager: PeriodicManager = app.state.periodic_manager
         try:
-            return periodic_manager.list_runs(label)
+            return periodic_manager.list_runs(label, status=status, limit=limit)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="periodic job not found") from exc
 
@@ -224,12 +229,16 @@ def create_app(config_path: str | Path | None = None, config: LauncherConfig | N
         since: datetime | None = None,
     ) -> list[dict[str, Any]]:
         heartbeat_logger: HeartbeatLogger = app.state.heartbeat_logger
-        return heartbeat_logger.read_events(limit=limit, event=event, label=label, since=since)
+        # File parsing can take seconds on large logs; keep it off the event loop
+        # so scheduling callbacks and /health stay responsive.
+        return await asyncio.to_thread(
+            heartbeat_logger.read_events, limit=limit, event=event, label=label, since=since
+        )
 
     @app.get("/logs/output")
-    async def list_output_logs() -> list[dict[str, Any]]:
+    async def list_output_logs(label: str | None = Query(default=None, min_length=1)) -> list[dict[str, Any]]:
         output_logger: OutputLogger = app.state.output_logger
-        return output_logger.list_output_logs()
+        return await asyncio.to_thread(output_logger.list_output_logs, label=label)
 
     @app.get("/logs/retention")
     async def log_retention_status() -> dict[str, object]:
