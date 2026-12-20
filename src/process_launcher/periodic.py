@@ -88,8 +88,7 @@ class PeriodicManager:
         job = self.jobs.get(label)
         if job is None:
             raise KeyError(label)
-        runs = self.store.list_periodic_runs(label)
-        last_run = runs[-1] if runs else None
+        last_run = self.store.get_latest_periodic_run(label)
         active = self._active_runs.get(label)
         runtime = PeriodicRuntime(
             next_run_at=self._next_run_at.get(label),
@@ -99,10 +98,16 @@ class PeriodicManager:
         )
         return PeriodicJobState(label=label, declared=job, runtime=runtime)
 
-    def list_runs(self, label: str) -> list[PeriodicRun]:
+    def list_runs(
+        self,
+        label: str,
+        *,
+        status: PeriodicRunStatus | None = None,
+        limit: int | None = None,
+    ) -> list[PeriodicRun]:
         if label not in self.jobs:
             raise KeyError(label)
-        return self.store.list_periodic_runs(label)
+        return self.store.list_periodic_runs(label, status=status, limit=limit)
 
     def get_run(self, label: str, run_id: str) -> PeriodicRun:
         if label not in self.jobs:

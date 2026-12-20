@@ -56,8 +56,18 @@ class HeartbeatLogger:
         label: str | None = None,
         since: datetime | None = None,
     ) -> list[dict[str, Any]]:
+        since_utc = None
+        if since is not None:
+            since_utc = since.astimezone(UTC) if since.tzinfo else since.replace(tzinfo=UTC)
+        since_date = since_utc.date().isoformat() if since_utc else None
         events: list[dict[str, Any]] = []
-        for path in sorted(self.base_dir.glob("heartbeat_*.jsonl")):
+        # Files are partitioned by the UTC date of their events, so walking them
+        # newest-first lets us stop once enough matches are collected instead of
+        # parsing every retained day on each request.
+        for path in sorted(self.base_dir.glob("heartbeat_*.jsonl"), reverse=True):
+            file_date = path.stem.removeprefix("heartbeat_")
+            if since_date and file_date < since_date:
+                break
             try:
                 lines = path.read_text(encoding="utf-8").splitlines()
             except FileNotFoundError:
@@ -65,16 +75,21 @@ class HeartbeatLogger:
             for line in lines:
                 if not line.strip():
                     continue
-                record = json.loads(line)
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    continue  # A concurrent append may leave a partial final line.
                 if event and record.get("event") != event:
                     continue
                 if label and record.get("label") != label:
                     continue
-                if since:
+                if since_utc:
                     ts = datetime.fromisoformat(record["ts"].replace("Z", "+00:00"))
-                    if ts < since:
+                    if ts < since_utc:
                         continue
                 events.append(record)
+            if len(events) >= limit:
+                break
         events.sort(key=lambda item: item["ts"])
         return events[-limit:]
 
@@ -109,9 +124,16 @@ class OutputLogger:
             path.touch()
         return path
 
-    def list_output_logs(self) -> list[dict[str, Any]]:
+    def list_output_logs(self, label: str | None = None) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
-        for path in sorted(self.output_dir.glob("*.log")):
+        pattern = "*.log"
+        safe_label = None
+        if label is not None:
+            safe_label = re.sub(r"[^A-Za-z0-9_.-]+", "_", label)
+            pattern = f"{safe_label}_*.log"
+        for path in sorted(self.output_dir.glob(pattern)):
+            if safe_label is not None and path.stem.rsplit("_", 2)[0] != safe_label:
+                continue  # "job_*" also matches labels like "job_extra".
             try:
                 stat = path.stat()
             except FileNotFoundError:

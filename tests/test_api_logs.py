@@ -68,3 +68,12 @@ async def test_read_output_log(client: httpx.AsyncClient) -> None:
     response = await client.get(f"/logs/output/{filename}")
     assert response.status_code == 200
     assert response.json()["filename"] == filename
+
+
+@pytest.mark.asyncio
+async def test_list_output_logs_filtered_by_label(client: httpx.AsyncClient) -> None:
+    await run_and_wait(client, "alpha")
+    await run_and_wait(client, "alpha_beta")
+    response = await client.get("/logs/output", params={"label": "alpha"})
+    assert response.status_code == 200
+    assert {item["label"] for item in response.json()} == {"alpha"}
